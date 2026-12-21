@@ -10,6 +10,49 @@ jobs:
       - uses: actions/checkout@v4
       - name: Extract project
         run: unzip -o PARAGRAF.zip -d .
+      - name: Simplify complex Swift statistics expression
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("PARAGRAF/Shared/Screens.swift")
+          source = path.read_text()
+          pattern = r"    private var topics: \[T\] \{.*?\n    \}\n    var body: some View \{"
+          replacement = """    private var topics: [T] {
+                  var questionCounts: [String: Int] = [:]
+                  var wrongCounts: [String: Int] = [:]
+                  var secondsTotals: [String: Double] = [:]
+
+                  for attempt in store.db.attempts {
+                      let topic = attempt.topic
+                      questionCounts[topic, default: 0] += 1
+                      if !attempt.correct {
+                          wrongCounts[topic, default: 0] += 1
+                      }
+                      secondsTotals[topic, default: 0.0] += attempt.secs
+                  }
+
+                  let summaries: [T] = questionCounts.keys.map { topic in
+                      let count = questionCounts[topic] ?? 0
+                      let wrongCount = wrongCounts[topic] ?? 0
+                      let totalSeconds = secondsTotals[topic] ?? 0.0
+                      let average = count > 0 ? totalSeconds / Double(count) : 0.0
+                      return T(id: topic, n: count, wrong: wrongCount, avg: average)
+                  }
+
+                  return summaries.sorted { left, right in
+                      let leftRate = Double(left.wrong) / Double(max(1, left.n))
+                      let rightRate = Double(right.wrong) / Double(max(1, right.n))
+                      return leftRate > rightRate
+                  }
+              }
+              var body: some View {"""
+          patched, count = re.subn(pattern, replacement, source, count=1, flags=re.S)
+          if count != 1:
+              raise SystemExit("StatsView topics block was not found exactly once; refusing unsafe patch")
+          path.write_text(patched)
+          print("Patched StatsView.topics into explicit typed loops.")
+          PY
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
