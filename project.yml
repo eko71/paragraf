@@ -24,6 +24,7 @@ targets:
       properties:
         CFBundleDisplayName: PARAGRAF
         UILaunchScreen: {}
+        UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

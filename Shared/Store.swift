@@ -14,6 +14,7 @@ struct Question: Codable, Identifiable, Hashable {
     var hard = false
     var fav = false
     var note = ""
+    var figure: String? = nil
 }
 
 struct Attempt: Codable, Identifiable {

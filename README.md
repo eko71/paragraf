@@ -6,3 +6,4 @@
 4. Ayarlar > Soru Ekle'den Gemini anahtarını yapıştır, Kaydet, sonra PDF/Word ekle.
 
 Derleme hatası olursa Actions sayfasındaki kırmızı adımın günlüğünü kopyalayıp gönder, düzeltirim.
+

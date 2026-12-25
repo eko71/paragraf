@@ -7,8 +7,8 @@ struct Run: Identifiable { let id = UUID(); let pool: [Question] }
 struct RootView: View {
     @StateObject private var store = Store()
     @StateObject private var imp = Importer()
-    @AppStorage("theme") private var theme = 0
     @State private var splash = true
+    @Environment(\.scenePhase) private var phase
     var body: some View {
         ZStack {
             Home()
@@ -16,32 +16,53 @@ struct RootView: View {
         }
         .environmentObject(store)
         .environmentObject(imp)
-        .preferredColorScheme(theme == 1 ? .light : (theme == 2 ? .dark : nil))
+        .preferredColorScheme(.light)
         .tint(AppConfig.accent)
-        .onAppear { imp.attach(store) }
+        .onAppear { imp.attach(store); imp.resume(); UIApplication.shared.isIdleTimerDisabled = true }
+        .onChange(of: phase) { p in if p == .active { imp.resume(); UIApplication.shared.isIdleTimerDisabled = true } else if p == .background { store.save() } }
     }
 }
 
 struct Splash: View {
     var done: () -> Void
     @State private var p = 0.0
+    @State private var show = false
     var body: some View {
         ZStack {
-            Color.white.ignoresSafeArea()
+            Paper.bg.ignoresSafeArea()
             VStack(spacing: 22) {
                 RoundedRectangle(cornerRadius: 40).fill(AppConfig.accent).frame(width: 140, height: 140)
                     .overlay(Image(systemName: AppConfig.symbol).font(.system(size: 62, weight: .bold)).foregroundColor(.white))
                     .shadow(color: AppConfig.accent.opacity(0.3), radius: 16, y: 10)
-                Text(AppConfig.name).font(.system(size: 38, weight: .heavy, design: .rounded)).tracking(5)
-                    .foregroundColor(AppConfig.dark)
-                (Text("Product by ") + Text("EKREM DÜZYURT").bold().foregroundColor(AppConfig.dark))
-                    .font(.footnote).foregroundColor(.gray)
+                    .scaleEffect(show ? 1 : 0.2)
+                    .rotationEffect(.degrees(show ? 0 : -180))
+                Group {
+                    Text(AppConfig.name).font(.system(size: 38, weight: .heavy, design: .rounded)).tracking(5)
+                        .foregroundColor(AppConfig.dark)
+                    (Text("Product by ") + Text("EKREM DÜZYURT").bold().foregroundColor(AppConfig.dark))
+                        .font(.footnote).foregroundColor(.gray)
+                }
+                .opacity(show ? 1 : 0).offset(y: show ? 0 : 30)
                 ProgressView(value: p).tint(AppConfig.accent).frame(width: 200).padding(.top, 20)
             }
         }
         .onAppear {
+            withAnimation(.spring(response: 0.8, dampingFraction: 0.6)) { show = true }
             withAnimation(.linear(duration: 1.8)) { p = 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { done() }
+        }
+    }
+}
+
+/// Kaynak tarama yükleme barı
+struct ScanBar: View {
+    @EnvironmentObject var imp: Importer
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ProgressView(value: imp.progress).tint(AppConfig.accent)
+            Text(imp.progress >= 1 ? "%100 · Kaynak tarandı ✓" : "%\(Int(imp.progress * 100)) taranıyor · \(imp.found) soru").font(.subheadline.bold())
+            Text(imp.status).font(.caption).foregroundColor(.secondary)
+            if !imp.queue.isEmpty { Text("Sırada \(imp.queue.count) dosya").font(.caption) }
         }
     }
 }
@@ -67,12 +88,13 @@ struct Row: View {
         }
         .padding(14)
         .foregroundColor(primary ? .white : .primary)
-        .background(RoundedRectangle(cornerRadius: 28).fill(primary ? AppConfig.accent : Color(.secondarySystemBackground)))
+        .background(RoundedRectangle(cornerRadius: 28).fill(primary ? AppConfig.accent : Paper.card))
     }
 }
 
 struct Home: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var imp: Importer
     @AppStorage("dailyGoal") private var goal = 30
     @AppStorage("examTS") private var examTS = 0.0
     private var days: Int {
@@ -84,7 +106,7 @@ struct Home: View {
             Text(v).font(.title3.bold())
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 22).fill(Color(.secondarySystemBackground)))
+        .background(RoundedRectangle(cornerRadius: 22).fill(Paper.card))
     }
     var body: some View {
         NavigationStack {
@@ -99,6 +121,7 @@ struct Home: View {
                                 .background(Capsule().fill(AppConfig.accent.opacity(0.12))).foregroundColor(AppConfig.dark)
                         }
                     }
+                    if imp.job != nil || imp.progress > 0 { ScanBar() }
                     HStack(spacing: 12) {
                         card("Bugünkü hedef", "\(store.today()) / \(goal)")
                         card("Seri", "\(store.streak) gün")
@@ -113,6 +136,7 @@ struct Home: View {
                 }
                 .padding(20).buttonStyle(.plain)
             }
+            .background(Paper.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
         }
     }
@@ -129,7 +153,10 @@ struct PickView: View {
                 Button { run = Run(pool: store.usable) } label: { Label("Karışık Çöz", systemImage: "shuffle").bold() }
                     .disabled(store.usable.isEmpty)
                 Button { run = Run(pool: store.usable.filter { $0.fav }) } label: { Label("Favorilerden Çöz", systemImage: "star") }
+                    .disabled(!store.usable.contains { $0.fav })
                 Button { run = Run(pool: store.usable.filter { $0.hard }) } label: { Label("Zor İşaretliler", systemImage: "flag") }
+                    .disabled(!store.usable.contains { $0.hard })
+                if store.usable.isEmpty { Text("Henüz soru yok. Ayarlar > Dosya ekle.").font(.caption).foregroundColor(.secondary) }
             }
             Section("Konular (birden fazla seçilebilir)") {
                 ForEach(AppConfig.topics, id: \.self) { t in
@@ -197,30 +224,22 @@ struct StatsView: View {
     @EnvironmentObject var store: Store
     private struct T: Identifiable { let id: String; let n: Int; let wrong: Int; let avg: Double }
     private var topics: [T] {
-        var grouped: [String: [Attempt]] = [:]
-        for attempt in store.db.attempts {
-            grouped[attempt.topic, default: []].append(attempt)
+        let grouped: [String: [Attempt]] = Dictionary(grouping: store.db.attempts) { attempt in
+            attempt.topic
         }
-
-        var result: [T] = []
-        result.reserveCapacity(grouped.count)
-        for (topic, attempts) in grouped {
-            var wrongCount = 0
-            var totalSeconds = 0.0
-            for attempt in attempts {
-                if !attempt.correct { wrongCount += 1 }
-                totalSeconds += attempt.secs
+        let summaries: [T] = grouped.map { topic, attempts in
+            let count = attempts.count
+            let wrongCount = attempts.reduce(into: 0) { total, attempt in
+                if !attempt.correct { total += 1 }
             }
-            let averageSeconds = totalSeconds / Double(attempts.count)
-            result.append(T(id: topic, n: attempts.count, wrong: wrongCount, avg: averageSeconds))
+            let totalSeconds = attempts.reduce(0.0) { total, attempt in
+                total + attempt.secs
+            }
+            return T(id: topic, n: count, wrong: wrongCount, avg: count == 0 ? 0 : totalSeconds / Double(count))
         }
-
-        result.sort { lhs, rhs in
-            let lhsWrongRate = Double(lhs.wrong) / Double(lhs.n)
-            let rhsWrongRate = Double(rhs.wrong) / Double(rhs.n)
-            return lhsWrongRate > rhsWrongRate
+        return summaries.sorted { left, right in
+            Double(left.wrong) / Double(max(1, left.n)) > Double(right.wrong) / Double(max(1, right.n))
         }
-        return result
     }
     var body: some View {
         let a = store.db.attempts
@@ -252,16 +271,26 @@ struct StatsView: View {
 struct SourcesView: View {
     @EnvironmentObject var store: Store
     private var books: [String] { Array(Set(store.db.questions.map { $0.source })).sorted() }
+    @State private var doomed: String? = nil
+    private func remove(_ name: String) {
+        store.db.questions.removeAll { $0.source == name }
+        store.save()
+    }
     var body: some View {
         List {
             Section { LabeledContent("Sistemdeki toplam soru", value: "\(store.db.questions.count)") }
             Section("Kaynaklar") {
                 ForEach(books, id: \.self) { b in
                     let qs = store.db.questions.filter { $0.source == b }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(b).bold()
-                        Text("\(qs.count) soru · \(qs.filter { $0.answer == nil }.count) cevapsız · \(qs.filter { $0.topic == "Belirsiz" }.count) belirsiz konu")
-                            .font(.caption).foregroundColor(.secondary)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(b).bold()
+                            Text("\(qs.count) soru · \(qs.filter { $0.answer == nil }.count) cevapsız · \(qs.filter { $0.topic == "Belirsiz" }.count) belirsiz konu")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button { doomed = b } label: { Image(systemName: "trash").foregroundColor(.red) }
+                            .buttonStyle(.borderless)
                     }
                 }
                 .onDelete { idx in
@@ -273,6 +302,10 @@ struct SourcesView: View {
             Section { NavigationLink("Belirsiz konu / cevapsız sorular") { FixView() } }
         }
         .navigationTitle("Kitaplığım")
+        .alert("Kaynak silinsin mi?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } })) {
+            Button("Sil", role: .destructive) { if let d = doomed { remove(d) }; doomed = nil }
+            Button("Vazgeç", role: .cancel) { doomed = nil }
+        } message: { Text("\(doomed ?? "") kaynağındaki tüm sorular silinecek.") }
     }
 }
 
@@ -313,7 +346,6 @@ struct SettingsView: View {
     @AppStorage("fontSize") private var fontSize = 17.0
     @AppStorage("dailyGoal") private var goal = 30
     @AppStorage("examTS") private var examTS = 0.0
-    @AppStorage("theme") private var theme = 0
     @AppStorage("remindOn") private var remindOn = false
     @AppStorage("remindH") private var rh = 20
     @AppStorage("remindM") private var rm = 0
@@ -379,8 +411,7 @@ struct SettingsView: View {
                 if !model.isEmpty { Text("Otomatik seçilen model: \(model)").font(.caption).foregroundColor(.secondary) }
                 Button { picking = true } label: { Label("Dosya ekle (PDF / Word)", systemImage: "doc.badge.plus") }
                 if imp.job != nil || imp.running || imp.progress > 0 {
-                    ProgressView(value: imp.progress).tint(AppConfig.accent)
-                    Text("\(imp.status) · \(imp.found) soru bulundu").font(.caption)
+                    ScanBar()
                     HStack {
                         if imp.running { Button("Duraklat") { imp.pause() }.buttonStyle(.borderless) }
                         else if imp.job != nil { Button("Devam et") { imp.start() }.buttonStyle(.borderless).bold() }
@@ -407,7 +438,6 @@ struct SettingsView: View {
                     set: { examTS = $0.timeIntervalSince1970 }), displayedComponents: .date)
             }
             Section("Görünüm") {
-                Picker("Tema", selection: $theme) { Text("Sistem").tag(0); Text("Açık").tag(1); Text("Karanlık").tag(2) }
             }
             Section("Bildirim") {
                 Toggle("Günlük hatırlatma", isOn: $remindOn).onChange(of: remindOn) { _ in remind() }
