@@ -328,6 +328,7 @@ struct SolveView: View {
                 Paper.bg
                 VStack(spacing: 24) {
                     Text("\(n)").font(.system(size: 120, weight: .heavy, design: .rounded)).foregroundColor(AppConfig.accent)
+                    if AppConfig.id == "paragraf" { CountPrompt(questions: unit, size: CGFloat(fontSize)) }
                     if passage != nil, let f = unit.first {
                         ModePicker(flash: flashOK, suggested: Reading.suggestion(f)).padding(.horizontal, 24)
                     }
