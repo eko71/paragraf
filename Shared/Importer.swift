@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import PDFKit
 import ZIPFoundation
 
@@ -30,7 +31,6 @@ struct RawQ: Decodable {
     var options: [String]?
     var answer: Flex?
     var topic: String?
-    var image: String?
 }
 
 extension String {
@@ -111,13 +111,6 @@ final class Importer: ObservableObject {
     @MainActor func prepare(_ url: URL) {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        if url.pathExtension.lowercased() == "json" {   // hazır soru dosyası: Gemini kullanılmaz
-            guard let st = store, let t = try? String(contentsOf: url, encoding: .utf8) else { status = "Dosya okunamadı"; return }
-            let before = st.db.questions.count
-            addQuestions(t, book: Self.cleanName(url.deletingPathExtension().lastPathComponent))
-            status = "\(st.db.questions.count - before) soru eklendi"
-            return
-        }
         guard let pages = try? Self.pages(of: url) else { status = "Dosya okunamadı"; return }
         var q: [String] = [], k: [String] = []
         var empty = 0
@@ -217,9 +210,8 @@ final class Importer: ObservableObject {
         else if let r = t.range(of: "}", options: .backwards) { t = String(t[..<r.upperBound]) + "]" }
         return Data(t.utf8)
     }
-    static func sig(_ stem: String, _ opts: [String], _ passage: String?) -> String {
+    static func sig(_ stem: String, _ opts: [String]) -> String {
         String((stem + opts.joined()).lowercased().filter { $0.isLetter || $0.isNumber }.prefix(220))
-            + String((passage ?? "").lowercased().filter { $0.isLetter || $0.isNumber }.prefix(120))
     }
     static func idx(_ a: String?) -> Int? {
         guard let c = a?.trimmingCharacters(in: .whitespaces).uppercased().first else { return nil }
@@ -232,14 +224,14 @@ final class Importer: ObservableObject {
 
     @MainActor private func addQuestions(_ out: String, book: String) {
         guard let st = store, let items = try? JSONDecoder().decode([RawQ].self, from: Self.json(out)) else { return }
-        var existing = Set(st.db.questions.map { Self.sig($0.stem, $0.options, $0.passage) })
+        var existing = Set(st.db.questions.map { Self.sig($0.stem, $0.options) })
         for r in items {
             guard let stem = r.stem, let opts = r.options, opts.count >= 4, opts.count <= 5, !stem.isEmpty else { continue }
-            let sig = Self.sig(stem, opts, r.passage?.trimmingCharacters(in: .whitespacesAndNewlines))
+            let sig = Self.sig(stem, opts)
             let ans = Self.idx(r.answer?.s)
             if existing.contains(sig) {   // aynı soru ikinci kez gelirse kopya eklenmez, cevap boşsa doldurulur
                 if let a = ans, a < opts.count,
-                   let i = st.db.questions.firstIndex(where: { Self.sig($0.stem, $0.options, $0.passage) == sig && $0.answer == nil }) {
+                   let i = st.db.questions.firstIndex(where: { Self.sig($0.stem, $0.options) == sig && $0.answer == nil }) {
                     st.db.questions[i].answer = a
                 }
                 continue
@@ -253,7 +245,6 @@ final class Importer: ObservableObject {
                 passage: p.isEmpty ? nil : p, stem: stem, options: opts,
                 answer: (ans != nil && ans! < opts.count) ? ans : nil,
                 test: r.test?.s, no: Int(r.no?.s ?? "")))
-            st.db.questions[st.db.questions.count - 1].image = r.image.map { QImage.store($0, id: stableHash(book + sig)) }
         }
         st.save()
     }

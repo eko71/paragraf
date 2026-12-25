@@ -14,7 +14,6 @@ struct Question: Codable, Identifiable, Hashable {
     var hard = false
     var fav = false
     var note = ""
-    var image: String? = nil   // şekil/tablo: base64 PNG
 }
 
 struct Attempt: Codable, Identifiable {
@@ -45,27 +44,6 @@ extension AppConfig {
     static var topics: [String] { baseTopics + (hasSozel && isPad ? ["Sözel Mantık"] : []) }
 }
 
-/// Soru resimleri veritabanında değil ayrı dosyalarda durur; veritabanında yalnızca dosya adı kalır.
-enum QImage {
-    static var dir: URL {
-        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("\(AppConfig.id)_images")
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
-    }
-    /// base64 resmi dosyaya yazar ve dosya adını döndürür. Zaten dosya adıysa aynen döner.
-    static func store(_ value: String, id: String) -> String {
-        guard value.count > 200, let data = Data(base64Encoded: value) else { return value }
-        let name = id + ".img"
-        do { try data.write(to: dir.appendingPathComponent(name), options: .atomic) } catch { return value }
-        return name
-    }
-    static func load(_ value: String) -> UIImage? {
-        if value.count > 200 { return Data(base64Encoded: value).flatMap { UIImage(data: $0) } }
-        return UIImage(contentsOfFile: dir.appendingPathComponent(value).path)
-    }
-}
-
 func stableHash(_ s: String) -> String {
     var h: UInt64 = 1469598103934665603
     for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
@@ -81,14 +59,26 @@ final class Store: ObservableObject {
 
     init() {
         if let d = try? Data(contentsOf: url), let x = try? JSONDecoder().decode(DB.self, from: d) { db = x }
-        var moved = false   // daha önce veritabanına gömülmüş resimleri dosyaya taşı
-        for i in db.questions.indices {
-            if let v = db.questions[i].image, v.count > 200 {
-                db.questions[i].image = QImage.store(v, id: db.questions[i].id)
-                moved = true
+        seed()
+    }
+    /// Gömülü (metin) soruları bir kez ekler; önceki sürümden kalan resimli soruları temizler.
+    private func seed() {
+        let before = db.questions.count
+        db.questions.removeAll { $0.stem.hasPrefix("Görseldeki soruyu çöz") }
+        var changed = db.questions.count != before
+        for book in ["PARAF IQ", "Soyut Paragraf", "Cikmis Sorular", "Rustu Hoca", "Limit"] {
+            let flag = "metin_" + book
+            if UserDefaults.standard.bool(forKey: flag) { continue }
+            if !db.questions.contains(where: { $0.source == book }) {
+                guard let u = Bundle.main.url(forResource: book, withExtension: "json", subdirectory: "Seed"),
+                      let d = try? Data(contentsOf: u),
+                      let qs = try? JSONDecoder().decode([Question].self, from: d) else { continue }
+                db.questions.append(contentsOf: qs)
+                changed = true
             }
+            UserDefaults.standard.set(true, forKey: flag)
         }
-        if moved { save() }
+        if changed { save() }
     }
     func save() {
         if let d = try? JSONEncoder().encode(db) { try? d.write(to: url, options: .atomic) }

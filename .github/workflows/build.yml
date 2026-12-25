@@ -8,18 +8,22 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: XcodeGen kur
-        run: brew install xcodegen
+      - name: XcodeGen indir
+        run: |
+          curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q xcodegen.zip -d "$RUNNER_TEMP"
       - name: Proje olustur
-        run: xcodegen generate
+        run: '"$RUNNER_TEMP/xcodegen/bin/xcodegen" generate'
       - name: Derle (imzasiz)
         run: |
-          xcodebuild -project PARAGRAF.xcodeproj -scheme PARAGRAF -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          set -o pipefail
+          xcodebuild -project PARAGRAF.xcodeproj -scheme PARAGRAF -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee xc.log || { grep "error:" xc.log | sort -u | head -n 10 | sed "s/^/::error::/"; exit 1; }
       - name: IPA paketle
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/PARAGRAF.app Payload/
-          zip -r PARAGRAF.ipa Payload
+          test -f "Payload/PARAGRAF.app/Seed/PARAF IQ.json"
+          zip -qr PARAGRAF.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: PARAGRAF-ipa

@@ -197,34 +197,9 @@ struct StatsView: View {
     @EnvironmentObject var store: Store
     private struct T: Identifiable { let id: String; let n: Int; let wrong: Int; let avg: Double }
     private var topics: [T] {
-        let attempts: [Attempt] = store.db.attempts
-        var grouped: [String: [Attempt]] = [:]
-        for attempt in attempts {
-            grouped[attempt.topic, default: []].append(attempt)
-        }
-
-        var result: [T] = []
-        result.reserveCapacity(grouped.count)
-        for (topic, topicAttempts) in grouped {
-            var wrong = 0
-            var totalSeconds = 0.0
-            for attempt in topicAttempts {
-                if !attempt.correct { wrong += 1 }
-                totalSeconds += attempt.secs
-            }
-            result.append(
-                T(
-                    id: topic,
-                    n: topicAttempts.count,
-                    wrong: wrong,
-                    avg: totalSeconds / Double(topicAttempts.count)
-                )
-            )
-        }
-
-        return result.sorted { left, right in
-            Double(left.wrong) / Double(left.n) > Double(right.wrong) / Double(right.n)
-        }
+        Dictionary(grouping: store.db.attempts, by: { $0.topic }).map { k, v in
+            T(id: k, n: v.count, wrong: v.filter { !$0.correct }.count, avg: v.map { $0.secs }.reduce(0, +) / Double(v.count))
+        }.sorted { Double($0.wrong) / Double($0.n) > Double($1.wrong) / Double($1.n) }
     }
     var body: some View {
         let a = store.db.attempts
@@ -426,7 +401,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Ayarlar")
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .json, UTType(filenameExtension: "docx") ?? .data]) { r in
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, UTType(filenameExtension: "docx") ?? .data]) { r in
             if case .success(let u) = r { Keychain.set(key); imp.prepare(u); imp.start() }
         }
         .confirmationDialog("Çözüm geçmişi, tekrar listesi ve istatistikler silinsin mi? Sorular kalır.", isPresented: $confirmReset, titleVisibility: .visible) {

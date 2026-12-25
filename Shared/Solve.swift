@@ -243,9 +243,6 @@ struct SolveView: View {
                 Button { noteFor = q.id } label: { Image(systemName: "square.and.pencil") }
             }
             .foregroundColor(.secondary).buttonStyle(.borderless)
-            if let s = q.image, let img = QImage.load(s) {
-                Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: 600).background(Color.white)
-            }
             if q.group == nil, let p = q.passage {
                 (Text(num).bold() + Text(p)).font(.system(size: CGFloat(fontSize)))
                 Text(q.stem).bold().font(.system(size: CGFloat(fontSize))).padding(.top, 4)
